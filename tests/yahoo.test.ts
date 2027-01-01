@@ -1,5 +1,5 @@
-import { expect, test } from "vitest";
-import { normalizeSnapshot, convertSnapshotCurrency, RawBundle } from "@/lib/data/yahoo";
+import { expect, test, describe, it } from "vitest";
+import { normalizeSnapshot, convertSnapshotCurrency, ftsToStatements, RawBundle } from "@/lib/data/yahoo";
 
 const raw: RawBundle = {
   riskFree: 0.042,
@@ -93,4 +93,49 @@ test("missing statements → empty years, still returns snapshot", () => {
     "ACME"
   );
   expect(s.years).toHaveLength(0);
+});
+
+// Yahoo late-2026 API drift: fundamentalsTimeSeries rows stopped carrying
+// `totalRevenue`; the top line now arrives as `operatingRevenue`.
+describe("ftsToStatements revenue-field drift", () => {
+  const base = {
+    date: "2026-01-31T00:00:00.000Z",
+    grossProfit: 153463000000,
+    reconciledCostOfRevenue: 62475000000,
+    netIncome: 120067000000,
+    operatingIncome: 130387000000,
+    currentAssets: 125605000000,
+    currentLiabilities: 32163000000,
+    stockholdersEquity: 157293000000,
+    longTermDebt: 7469000000,
+    cashAndCashEquivalents: 10605000000,
+    operatingCashFlow: 102718000000,
+    capitalExpenditure: -6042000000,
+    depreciationAndAmortization: 2843000000,
+  };
+
+  it("keeps rows whose top line is only operatingRevenue (no totalRevenue)", () => {
+    const out = ftsToStatements([{ ...base, operatingRevenue: 215938000000 }]);
+    const inc = out.incomeStatementHistory.incomeStatementHistory;
+    expect(inc).toHaveLength(1);
+    expect(inc[0].totalRevenue).toBe(215938000000);
+    expect(out.balanceSheetHistory.balanceSheetStatements[0].cash).toBe(10605000000);
+  });
+
+  it("still prefers totalRevenue when present", () => {
+    const out = ftsToStatements([{ ...base, totalRevenue: 1, operatingRevenue: 2 }]);
+    expect(out.incomeStatementHistory.incomeStatementHistory[0].totalRevenue).toBe(1);
+  });
+
+  it("reconstructs from grossProfit + costOfRevenue as last resort", () => {
+    const out = ftsToStatements([{ ...base }]); // neither totalRevenue nor operatingRevenue
+    expect(out.incomeStatementHistory.incomeStatementHistory[0].totalRevenue).toBe(
+      153463000000 + 62475000000
+    );
+  });
+
+  it("still drops rows with no derivable revenue", () => {
+    const out = ftsToStatements([{ date: "2027-01-31", netIncome: 5 }]);
+    expect(out.incomeStatementHistory.incomeStatementHistory).toHaveLength(0);
+  });
 });

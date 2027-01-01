@@ -241,13 +241,22 @@ export function convertSnapshotCurrency(s: FinancialSnapshot, rate: number): Fin
 // full annual financials. We fetch that and reshape its flat, richly-named rows
 // into the exact RawBundle.qs statement shape that normalizeSnapshot consumes,
 // so the pure normalizer + its fixed tests stay unchanged.
-function ftsToStatements(rows: any[]) {
+export function ftsToStatements(rows: any[]) {
+  // Yahoo dropped `totalRevenue` from fundamentalsTimeSeries rows (late-2026
+  // drift); `operatingRevenue` now carries the same top-line figure. Third
+  // resort: grossProfit + costOfRevenue reconstructs it when both exist.
+  const topLine = (r: any): number | null =>
+    num(r.totalRevenue) ??
+    num(r.operatingRevenue) ??
+    (num(r.grossProfit) !== null && num(r.reconciledCostOfRevenue ?? r.costOfRevenue) !== null
+      ? num(r.grossProfit)! + num(r.reconciledCostOfRevenue ?? r.costOfRevenue)!
+      : null);
   // Keep only rows with a real revenue figure (drops the sparse trailing-edge
   // year the time-series window sometimes includes).
-  const good = (rows ?? []).filter((r) => num(r.totalRevenue) !== null);
+  const good = (rows ?? []).filter((r) => topLine(r) !== null);
   const income = good.map((r) => ({
     endDate: r.date,
-    totalRevenue: r.totalRevenue,
+    totalRevenue: topLine(r),
     grossProfit: r.grossProfit,
     operatingIncome: r.operatingIncome ?? r.totalOperatingIncomeAsReported,
     netIncome: r.netIncome,
